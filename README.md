@@ -2,7 +2,12 @@
 
 Compare the chance of getting a Slayer task from each master. Odds use your account's levels, quests, unlocks, previous task and saved block lists.
 
-## What's new in 2.0
+## What's new in 2.5
+
+- Failed syncs now remain visible when a block list contains both imported and manually entered tasks.
+- Account requirement text has more room in the side panel, reducing cramped wrapping.
+
+## Slayer Task Odds 2.0 features
 
 | | |
 | :-- | :-- |

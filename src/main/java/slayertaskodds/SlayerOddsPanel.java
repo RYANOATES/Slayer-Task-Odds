@@ -17,6 +17,7 @@ import javax.imageio.ImageIO;
 import javax.swing.border.AbstractBorder;
 import javax.swing.ImageIcon;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.EnumMap;
 import java.util.HashSet;
@@ -38,15 +39,22 @@ import javax.swing.DefaultListCellRenderer;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JPanel;
+import javax.swing.JSpinner;
 import javax.swing.JToggleButton;
 import javax.swing.JButton;
+import javax.swing.JTextField;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import net.runelite.client.ui.PluginPanel;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
+import javax.swing.ListSelectionModel;
 
 final class SlayerOddsPanel extends PluginPanel
 {
     private static final String SELECT_TASK = "Select a Slayer Task...";
+    private static final String FINDER_FAVOURITES_HEADER = "__TASK_FINDER_FAVOURITES__";
+    private static final String FINDER_ALPHABETICAL_HEADER = "__TASK_FINDER_ALL_TASKS__";
     private static final String PAGE_FONT = new Font("Georgia", Font.PLAIN, 14).getFamily().equals("Dialog")
         ? Font.SERIF : "Georgia";
     private Color INK = new Color(250, 235, 204);
@@ -71,17 +79,45 @@ final class SlayerOddsPanel extends PluginPanel
     private final JLabel taskName = new JLabel(SELECT_TASK);
     private JLabel taskHeading;
     private final JComboBox<String> monster = new JComboBox<>();
+    private final JButton favoriteTaskButton = new JButton("☆");
+    private final JPanel favoriteTaskActionRow = new JPanel(new BorderLayout(5, 0));
+    private final JLabel favoriteTaskActionLabel = new JLabel("Favourite selected task");
+    private final JPanel taskNameRow = new JPanel(new BorderLayout(4, 0));
+    private final JPanel taskFinderSection = new JPanel();
+    private final JPanel taskFinderContent = new JPanel();
+    private final JToggleButton taskFinderToggle = roundedButton("Search & favourites");
+    private final JTextField taskSearchField = new JTextField();
+    private final JLabel taskFinderHeading = new JLabel("FAVOURITES");
+    private final JLabel taskFinderHint = new JLabel("Star a selected task to save it here.");
+    private final javax.swing.DefaultListModel<String> taskFinderModel = new javax.swing.DefaultListModel<>();
+    private final javax.swing.JList<String> taskFinderResults = new javax.swing.JList<>(taskFinderModel);
+    private final javax.swing.JScrollPane taskFinderScroll = new javax.swing.JScrollPane(taskFinderResults);
     private final JPanel resultList = new JPanel();
+    private final ThemeActionButton compareButton = new ThemeActionButton("Compare masters");
+    private final ThemeActionButton whatIfButton = new ThemeActionButton("What-if preview");
+    private final JPanel oddsToolsSection = new JPanel();
+    private final JPanel oddsActions = new JPanel();
+    private final JToggleButton oddsToolsToggle = roundedButton("Task odds tools");
+    private String comparisonTask;
+    private List<SlayerMaster> comparisonMasters = new ArrayList<>();
+    private List<SlayerOdds.Result> comparisonResults = new ArrayList<>();
+    private Set<SlayerMaster> comparisonUnsyncedMasters = new HashSet<>();
+    private PlayerState scenarioBaseState;
+    private List<SlayerMaster> scenarioMasters = new ArrayList<>();
+    private Map<SlayerMaster, List<SlayerTask>> scenarioTaskTables = new EnumMap<>(SlayerMaster.class);
+    private Map<SlayerMaster, Set<String>> scenarioBlockLists = new EnumMap<>(SlayerMaster.class);
     private final JLabel approximationHint = new JLabel("<html><center>~ Blocks need checking;<br>hover to see why.</center></html>", SwingConstants.CENTER);
     private final JLabel explanationHint = new JLabel("Hover over 0.00% for details", SwingConstants.CENTER);
     private final JPanel mortimerList = new JPanel();
     private final JPanel mortimerSection = new JPanel();
     private final JPanel mortimerContent = new JPanel();
+    private final JPanel mortimerToolsDivider = new JPanel();
     private final JToggleButton mortimerToggle = roundedButton("Mortimer");
     private final JToggleButton modifierToggle = roundedButton("Task modifiers");
     private final JPanel modifierDetails = new JPanel();
     private final JPanel modifierGroup = new JPanel();
     private final JPanel blockEditor = new JPanel();
+    private final JPanel blockStatusList = new JPanel();
     private final JLabel status = new JLabel("Open Slayer rewards > Tasks to sync blocks");
     private final JLabel syncStatus = new JLabel("<html><center>Last block sync<br>Not yet synced</center></html>");
     private final JPanel syncBalance = new JPanel();
@@ -94,9 +130,14 @@ final class SlayerOddsPanel extends PluginPanel
     private final Map<SlayerMaster, List<JComboBox<SlayerTaskChoice>>> blockBoxes =
         new EnumMap<>(SlayerMaster.class);
     private final Set<SlayerMaster> expandedBlockMasters = new HashSet<>();
+    private final Consumer<String> taskSelection;
     private final BiConsumer<SlayerMaster, Integer> blockChange;
+    private final BiConsumer<String, Boolean> favoriteTaskChange;
     private final Consumer<Boolean> syncRequest;
+    private final Set<String> favoriteTasks = new LinkedHashSet<>();
+    private List<String> availableTaskNames = Collections.emptyList();
     private final JToggleButton blockToggle = roundedButton("Saved block lists");
+    private final JToggleButton blockStatusToggle = roundedButton("Block list status");
     private final JToggleButton requirementsToggle = roundedButton("Account requirements");
     private final JToggleButton zeroToggle = roundedButton("Show 0.00% masters");
     private final JPanel zeroList = new JPanel();
@@ -106,11 +147,20 @@ final class SlayerOddsPanel extends PluginPanel
     private boolean previouslyHiding;
     private boolean zeroTooltipsEnabled;
     private boolean changing;
+    private boolean updatingTaskFinder;
     private String lastRequirementsSnapshot;
     private String lastBlockEditorSnapshot;
+    private String lastBlockStatusSnapshot;
 
     SlayerOddsPanel(Consumer<String> selection, BiConsumer<SlayerMaster, Integer> blockChange,
         Consumer<Boolean> syncRequest, SlayerPanelTheme theme, SlayerPanelLayout layout)
+    {
+        this(selection, blockChange, syncRequest, theme, layout, Collections.emptySet(), (task, favorite) -> { });
+    }
+
+    SlayerOddsPanel(Consumer<String> selection, BiConsumer<SlayerMaster, Integer> blockChange,
+        Consumer<Boolean> syncRequest, SlayerPanelTheme theme, SlayerPanelLayout layout,
+        Set<String> favoriteTasks, BiConsumer<String, Boolean> favoriteTaskChange)
     {
         archiveTheme = layout == SlayerPanelLayout.ARCHIVE;
         maroonTheme = archiveTheme || theme == SlayerPanelTheme.MAROON_GOLD;
@@ -149,8 +199,11 @@ final class SlayerOddsPanel extends PluginPanel
             EDGE = new Color(110, 151, 118);
         }
         requirements.setBackground(CARD);
+        this.taskSelection = selection;
         this.blockChange = blockChange;
         this.syncRequest = syncRequest;
+        if (favoriteTasks != null) this.favoriteTasks.addAll(favoriteTasks);
+        this.favoriteTaskChange = favoriteTaskChange;
         setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
         setBackground(BACKGROUND);
         setBorder(BorderFactory.createEmptyBorder(10, 12, 8, 12));
@@ -296,7 +349,23 @@ final class SlayerOddsPanel extends PluginPanel
         taskName.setFont(pageFont(Font.BOLD, 17));
         taskName.setForeground(INK);
         taskName.setAlignmentX(LEFT_ALIGNMENT);
-        taskInfo.add(taskName);
+        taskNameRow.setOpaque(false);
+        taskNameRow.setAlignmentX(LEFT_ALIGNMENT);
+        taskNameRow.add(taskName, BorderLayout.CENTER);
+        favoriteTaskButton.setUI(new javax.swing.plaf.basic.BasicButtonUI());
+        favoriteTaskButton.setFont(pageFont(Font.PLAIN, 18));
+        favoriteTaskButton.setForeground(MUTED);
+        favoriteTaskButton.setToolTipText("Select a task to add it to favourites");
+        favoriteTaskButton.setOpaque(false);
+        favoriteTaskButton.setContentAreaFilled(false);
+        favoriteTaskButton.setFocusPainted(false);
+        favoriteTaskButton.setBorder(BorderFactory.createEmptyBorder(0, 2, 0, 2));
+        favoriteTaskButton.setPreferredSize(new Dimension(25, 26));
+        favoriteTaskButton.setVisible(false);
+        favoriteTaskButton.getAccessibleContext().setAccessibleName("Favourite selected Slayer task");
+        favoriteTaskButton.addActionListener(event -> toggleCurrentTaskFavorite());
+        taskNameRow.add(favoriteTaskButton, BorderLayout.EAST);
+        taskInfo.add(taskNameRow);
         taskInfo.add(Box.createVerticalStrut(5));
         monster.setAlignmentX(LEFT_ALIGNMENT);
         taskInfo.add(monster);
@@ -308,8 +377,140 @@ final class SlayerOddsPanel extends PluginPanel
         if (emptyLogo != null)
             portrait.setIcon(new ImageIcon(emptyLogo.getImage().getScaledInstance(32, 32, java.awt.Image.SCALE_SMOOTH)));
         taskRow.add(portrait, BorderLayout.EAST);
+
+        styleDetailButton(taskFinderToggle);
+        taskFinderToggle.setAlignmentX(CENTER_ALIGNMENT);
+        taskFinderToggle.setHorizontalAlignment(SwingConstants.LEFT);
+        taskFinderToggle.setToolTipText("Search tasks by name or choose a saved favourite");
+        taskFinderToggle.addActionListener(event -> {
+            taskFinderContent.setVisible(taskFinderToggle.isSelected());
+            taskFinderSection.setMaximumSize(new Dimension(Integer.MAX_VALUE,
+                taskFinderSection.getPreferredSize().height));
+            revalidate();
+            repaint();
+        });
+        taskFinderSection.setLayout(new BoxLayout(taskFinderSection, BoxLayout.Y_AXIS));
+        taskFinderSection.setOpaque(false);
+        taskFinderSection.setAlignmentX(CENTER_ALIGNMENT);
+        taskFinderContent.setLayout(new BoxLayout(taskFinderContent, BoxLayout.Y_AXIS));
+        taskFinderContent.setOpaque(false);
+        taskFinderContent.setBorder(BorderFactory.createCompoundBorder(new RoundedBorder(EDGE),
+            BorderFactory.createEmptyBorder(5, 6, 5, 6)));
+        taskFinderContent.setVisible(false);
+        JLabel searchLabel = new JLabel("SEARCH TASKS");
+        searchLabel.setForeground(MUTED);
+        searchLabel.setFont(pageFont(Font.BOLD, 9));
+        searchLabel.setAlignmentX(LEFT_ALIGNMENT);
+        taskSearchField.setFont(pageFont(Font.PLAIN, 12));
+        taskSearchField.setForeground(INK);
+        taskSearchField.setBackground(CARD);
+        taskSearchField.setToolTipText("Type any part of a task name");
+        taskSearchField.setMaximumSize(new Dimension(Integer.MAX_VALUE, 27));
+        taskSearchField.getAccessibleContext().setAccessibleName("Search Slayer tasks");
+        taskSearchField.getDocument().addDocumentListener(new DocumentListener()
+        {
+            @Override public void insertUpdate(DocumentEvent event) { updateTaskFinder(); }
+            @Override public void removeUpdate(DocumentEvent event) { updateTaskFinder(); }
+            @Override public void changedUpdate(DocumentEvent event) { updateTaskFinder(); }
+        });
+        taskFinderHeading.setForeground(MUTED);
+        taskFinderHeading.setFont(pageFont(Font.BOLD, 9));
+        taskFinderHeading.setAlignmentX(LEFT_ALIGNMENT);
+        taskFinderHint.setForeground(MUTED);
+        taskFinderHint.setFont(pageFont(Font.ITALIC, 10));
+        taskFinderHint.setAlignmentX(LEFT_ALIGNMENT);
+        taskFinderResults.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        taskFinderResults.setBackground(CARD);
+        taskFinderResults.setForeground(INK);
+        taskFinderResults.setFont(pageFont(Font.PLAIN, 12));
+        taskFinderResults.setFixedCellHeight(24);
+        taskFinderResults.setVisibleRowCount(5);
+        taskFinderResults.setCellRenderer(new DefaultListCellRenderer()
+        {
+            @Override public Component getListCellRendererComponent(JList<?> list, Object value,
+                int index, boolean selected, boolean focused)
+            {
+                String task = String.valueOf(value);
+                if (isTaskFinderSectionHeader(task))
+                {
+                    String heading = FINDER_FAVOURITES_HEADER.equals(task) ? "FAVOURITES" : "ALL TASKS A–Z";
+                    JLabel label = (JLabel) super.getListCellRendererComponent(list, heading,
+                        index, false, focused);
+                    label.setFont(pageFont(Font.BOLD, 9));
+                    label.setForeground(ACCENT);
+                    label.setBackground(CARD);
+                    label.setBorder(BorderFactory.createEmptyBorder(5, 5, 2, 5));
+                    return label;
+                }
+                JLabel label = (JLabel) super.getListCellRendererComponent(list,
+                    (isFavoriteTask(task) ? "★  " : "") + task, index, selected, focused);
+                label.setFont(taskFinderResults.getFont());
+                label.setForeground(selected ? ACCENT : INK);
+                label.setBackground(selected ? ACTIVE_PAPER : CARD);
+                label.setBorder(BorderFactory.createEmptyBorder(2, 5, 2, 5));
+                return label;
+            }
+        });
+        taskFinderResults.addListSelectionListener(event -> {
+            if (!event.getValueIsAdjusting() && !updatingTaskFinder)
+            {
+                String task = taskFinderResults.getSelectedValue();
+                if (task != null && isTaskFinderSectionHeader(task)) taskFinderResults.clearSelection();
+                else if (task != null) chooseFinderTask(task);
+            }
+        });
+        taskFinderScroll.setBorder(new RoundedBorder(EDGE));
+        taskFinderScroll.setHorizontalScrollBarPolicy(javax.swing.JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        taskFinderScroll.setPreferredSize(new Dimension(210, 132));
+        taskFinderScroll.setMaximumSize(new Dimension(Integer.MAX_VALUE, 132));
+        taskFinderSection.add(taskFinderToggle);
+        taskFinderContent.add(searchLabel);
+        taskFinderContent.add(Box.createVerticalStrut(2));
+        taskFinderContent.add(taskSearchField);
+        taskNameRow.remove(favoriteTaskButton);
+        favoriteTaskButton.setFont(pageFont(Font.BOLD, 14));
+        favoriteTaskButton.setHorizontalAlignment(SwingConstants.CENTER);
+        favoriteTaskButton.setBorder(BorderFactory.createEmptyBorder());
+        favoriteTaskButton.setPreferredSize(new Dimension(24, 23));
+        favoriteTaskButton.setMaximumSize(new Dimension(24, 27));
+        favoriteTaskActionRow.setOpaque(false);
+        favoriteTaskActionRow.setAlignmentX(LEFT_ALIGNMENT);
+        favoriteTaskActionRow.setBorder(BorderFactory.createCompoundBorder(new RoundedBorder(EDGE),
+            BorderFactory.createEmptyBorder(1, 4, 1, 5)));
+        favoriteTaskActionRow.setPreferredSize(new Dimension(210, 27));
+        favoriteTaskActionRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, 27));
+        favoriteTaskActionLabel.setFont(pageFont(Font.BOLD, 11));
+        favoriteTaskActionLabel.setForeground(ACCENT);
+        favoriteTaskActionLabel.setHorizontalAlignment(SwingConstants.LEFT);
+        favoriteTaskActionRow.add(favoriteTaskButton, BorderLayout.WEST);
+        favoriteTaskActionRow.add(favoriteTaskActionLabel, BorderLayout.CENTER);
+        favoriteTaskActionRow.addMouseListener(new java.awt.event.MouseAdapter()
+        {
+            @Override public void mouseClicked(java.awt.event.MouseEvent event)
+            {
+                if (favoriteTaskButton.isEnabled()) toggleCurrentTaskFavorite();
+            }
+        });
+        favoriteTaskActionLabel.addMouseListener(new java.awt.event.MouseAdapter()
+        {
+            @Override public void mouseClicked(java.awt.event.MouseEvent event)
+            {
+                if (favoriteTaskButton.isEnabled()) toggleCurrentTaskFavorite();
+            }
+        });
+        taskFinderContent.add(Box.createVerticalStrut(3));
+        taskFinderContent.add(favoriteTaskActionRow);
+        taskFinderContent.add(Box.createVerticalStrut(5));
+        taskFinderContent.add(taskFinderHeading);
+        taskFinderContent.add(taskFinderHint);
+        taskFinderContent.add(taskFinderScroll);
+        taskFinderSection.add(taskFinderContent);
+        taskFinderToggle.setVisible(false);
+        taskFinderSection.setMaximumSize(new Dimension(Integer.MAX_VALUE,
+            taskFinderSection.getPreferredSize().height));
         add(Box.createVerticalStrut(10));
         add(taskRow);
+        add(taskFinderSection);
         JPanel taskRule = new JPanel();
         taskRule.setBackground(EDGE);
         taskRule.setPreferredSize(new Dimension(210, 1));
@@ -390,6 +591,46 @@ final class SlayerOddsPanel extends PluginPanel
         resultList.setOpaque(false);
         resultList.setAlignmentX(CENTER_ALIGNMENT);
         resultList.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
+        styleOddsAction(compareButton);
+        compareButton.getAccessibleContext().setAccessibleName("Compare enabled Slayer master odds");
+        compareButton.setToolTipText("Compare the selected task's odds and eligibility across enabled masters.");
+        compareButton.addActionListener(event -> showMasterComparison());
+        styleOddsAction(whatIfButton);
+        whatIfButton.setToolTipText("Preview odds with hypothetical stats, Slayer unlocks, or a block.");
+        whatIfButton.getAccessibleContext().setAccessibleName("Open a what-if Slayer odds preview");
+        whatIfButton.addActionListener(event -> showWhatIfPreview());
+
+        styleDetailButton(oddsToolsToggle);
+        oddsToolsToggle.setAlignmentX(CENTER_ALIGNMENT);
+        oddsToolsToggle.setHorizontalAlignment(SwingConstants.LEFT);
+        oddsToolsToggle.setSelected(true);
+        oddsToolsToggle.setToolTipText("Expand or collapse Compare masters and What-if preview");
+        oddsToolsToggle.addActionListener(event -> {
+            oddsActions.setVisible(oddsToolsToggle.isSelected());
+            oddsToolsSection.setMaximumSize(new Dimension(Integer.MAX_VALUE,
+                oddsToolsSection.getPreferredSize().height));
+            revalidate();
+            repaint();
+        });
+
+        oddsActions.setLayout(new BoxLayout(oddsActions, BoxLayout.Y_AXIS));
+        oddsActions.setOpaque(false);
+        oddsActions.setAlignmentX(CENTER_ALIGNMENT);
+        oddsActions.setBorder(BorderFactory.createEmptyBorder(2, 0, 4, 0));
+        oddsActions.add(compareButton);
+        oddsActions.add(Box.createVerticalStrut(4));
+        oddsActions.add(whatIfButton);
+        oddsActions.setMaximumSize(new Dimension(Integer.MAX_VALUE,
+            oddsActions.getPreferredSize().height));
+        oddsActions.setVisible(true);
+        oddsToolsSection.setLayout(new BoxLayout(oddsToolsSection, BoxLayout.Y_AXIS));
+        oddsToolsSection.setOpaque(false);
+        oddsToolsSection.setAlignmentX(CENTER_ALIGNMENT);
+        oddsToolsSection.add(oddsToolsToggle);
+        oddsToolsSection.add(oddsActions);
+        oddsToolsSection.setMaximumSize(new Dimension(Integer.MAX_VALUE,
+            oddsToolsSection.getPreferredSize().height));
+        oddsToolsSection.setVisible(false);
         add(resultList);
         styleDetailButton(zeroToggle);
         zeroToggle.setVisible(false);
@@ -423,7 +664,17 @@ final class SlayerOddsPanel extends PluginPanel
         });
         mortimerSection.add(mortimerToggle);
         mortimerSection.add(mortimerContent);
+        mortimerToolsDivider.setOpaque(false);
+        mortimerToolsDivider.setAlignmentX(CENTER_ALIGNMENT);
+        mortimerToolsDivider.setBorder(BorderFactory.createCompoundBorder(
+            BorderFactory.createEmptyBorder(4, 0, 4, 0),
+            BorderFactory.createMatteBorder(1, 0, 0, 0, EDGE)));
+        mortimerToolsDivider.setPreferredSize(new Dimension(210, 9));
+        mortimerToolsDivider.setMaximumSize(new Dimension(Integer.MAX_VALUE, 9));
+        mortimerToolsDivider.setVisible(false);
         add(mortimerSection);
+        add(mortimerToolsDivider);
+        add(oddsToolsSection);
         mortimerList.setLayout(new BoxLayout(mortimerList, BoxLayout.Y_AXIS));
         mortimerList.setOpaque(false);
         mortimerList.setAlignmentX(CENTER_ALIGNMENT);
@@ -458,10 +709,25 @@ final class SlayerOddsPanel extends PluginPanel
         mortimerContent.add(modifierGroup);
         add(Box.createVerticalStrut(4));
 
+        styleDetailButton(blockStatusToggle);
+        blockStatusToggle.setAlignmentX(CENTER_ALIGNMENT);
+        blockStatusToggle.setHorizontalAlignment(SwingConstants.LEFT);
+        blockStatusToggle.setToolTipText("Show sync and source status for enabled Slayer masters");
+        blockStatusToggle.addActionListener(event -> {
+            blockStatusList.setVisible(blockStatusToggle.isSelected());
+            revalidate();
+            repaint();
+        });
+        blockStatusList.setLayout(new BoxLayout(blockStatusList, BoxLayout.Y_AXIS));
+        blockStatusList.setOpaque(false);
+        blockStatusList.setVisible(false);
+
         styleDetailButton(blockToggle);
         blockToggle.setAlignmentX(CENTER_ALIGNMENT);
         blockToggle.setHorizontalAlignment(SwingConstants.LEFT);
         blockToggle.addActionListener(event -> blockEditor.setVisible(blockToggle.isSelected()));
+        add(blockStatusToggle);
+        add(blockStatusList);
         add(blockToggle);
         blockEditor.setLayout(new BoxLayout(blockEditor, BoxLayout.Y_AXIS));
         blockEditor.setOpaque(false);
@@ -527,6 +793,16 @@ final class SlayerOddsPanel extends PluginPanel
         themeHint.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
         add(Box.createVerticalStrut(6));
         add(themeHint);
+        JButton guide = new JButton("Quick guide");
+        guide.setUI(new javax.swing.plaf.basic.BasicButtonUI());
+        guide.setFont(pageFont(Font.BOLD, 10));
+        guide.setForeground(ACCENT);
+        guide.setContentAreaFilled(false);
+        guide.setFocusPainted(false);
+        guide.setBorder(BorderFactory.createEmptyBorder(6, 4, 6, 4));
+        guide.setToolTipText("How task selection, odds, syncing and tools work");
+        guide.addActionListener(event -> showQuickGuide());
+
         JButton changes = new JButton("What's new");
         changes.setUI(new javax.swing.plaf.basic.BasicButtonUI());
         changes.setFont(pageFont(Font.BOLD, 11));
@@ -559,24 +835,14 @@ final class SlayerOddsPanel extends PluginPanel
         clickHint.setFont(pageFont(Font.PLAIN, 10));
         clickHint.setForeground(MUTED);
         clickHint.setIconTextGap(3);
-        JPanel changesRow = new JPanel(archiveTheme ? new java.awt.FlowLayout(java.awt.FlowLayout.CENTER, 2, 0) : new BorderLayout());
+        JPanel changesRow = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.CENTER, 2, 0));
         changesRow.setOpaque(false);
         changesRow.setAlignmentX(CENTER_ALIGNMENT);
-        JPanel balance = new JPanel();
-        balance.setOpaque(false);
-        balance.setPreferredSize(clickHint.getPreferredSize());
-        if (archiveTheme)
-        {
-            changesRow.add(changes);
-            changesRow.add(clickHint);
-        }
-        else
-        {
-            changesRow.add(balance, BorderLayout.WEST);
-            changesRow.add(changes, BorderLayout.CENTER);
-            changesRow.add(clickHint, BorderLayout.EAST);
-        }
-        changesRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, changes.getPreferredSize().height));
+        changesRow.add(guide);
+        changesRow.add(changes);
+        changesRow.add(clickHint);
+        changesRow.setMaximumSize(new Dimension(Integer.MAX_VALUE,
+            Math.max(guide.getPreferredSize().height, changes.getPreferredSize().height)));
         add(changesRow);
     }
 
@@ -659,6 +925,7 @@ final class SlayerOddsPanel extends PluginPanel
         monster.setPreferredSize(new Dimension(210, 30));
         monster.setMaximumSize(new Dimension(Integer.MAX_VALUE, 30));
         add(monster);
+        add(taskFinderSection);
         add(Box.createVerticalStrut(4));
         portrait.setAlignmentX(CENTER_ALIGNMENT);
         portrait.setPreferredSize(new Dimension(210, 70));
@@ -688,8 +955,13 @@ final class SlayerOddsPanel extends PluginPanel
         add(zeroList);
         add(explanationHint);
         add(mortimerSection);
+        add(mortimerToolsDivider);
+        add(oddsToolsSection);
         add(Box.createVerticalStrut(4));
         add(syncRow);
+        add(blockStatusToggle);
+        add(blockStatusList);
+        blockStatusToggle.setHorizontalAlignment(SwingConstants.CENTER);
         blockToggle.setHorizontalAlignment(SwingConstants.CENTER);
         requirementsToggle.setHorizontalAlignment(SwingConstants.CENTER);
         add(blockToggle);
@@ -740,13 +1012,14 @@ final class SlayerOddsPanel extends PluginPanel
             BorderFactory.createMatteBorder(1, 2, 1, 1, EDGE),
             BorderFactory.createEmptyBorder(6, 7, 6, 7)));
         add(taskRow);
-        JPanel taskAction = new JPanel(new BorderLayout());
+        JPanel taskAction = new JPanel(new BorderLayout(4, 0));
         taskAction.setOpaque(false);
         taskAction.setAlignmentX(CENTER_ALIGNMENT);
-        taskAction.add(monster, BorderLayout.WEST);
+        taskAction.add(monster, BorderLayout.CENTER);
         taskAction.setMaximumSize(new Dimension(Integer.MAX_VALUE, 30));
         add(Box.createVerticalStrut(4));
         add(taskAction);
+        add(taskFinderSection);
         add(Box.createVerticalStrut(12));
 
         assignment.setText("MASTER ODDS");
@@ -761,7 +1034,11 @@ final class SlayerOddsPanel extends PluginPanel
         add(explanationHint);
         add(Box.createVerticalStrut(8));
         add(mortimerSection);
+        add(mortimerToolsDivider);
+        add(oddsToolsSection);
         add(Box.createVerticalStrut(10));
+        add(blockStatusToggle);
+        add(blockStatusList);
         add(blockToggle);
         add(blockEditor);
         add(Box.createVerticalStrut(4));
@@ -783,6 +1060,110 @@ final class SlayerOddsPanel extends PluginPanel
         return font.deriveFont(attributes);
     }
 
+    private void showQuickGuide()
+    {
+        javax.swing.JDialog dialog = new javax.swing.JDialog(SwingUtilities.getWindowAncestor(this),
+            "Slayer Task Odds — Quick guide", java.awt.Dialog.ModalityType.MODELESS);
+        JPanel content = new JPanel(new BorderLayout(0, 10));
+        content.setBackground(BACKGROUND);
+        content.setBorder(BorderFactory.createEmptyBorder(14, 16, 12, 16));
+
+        JLabel title = new JLabel("Using Slayer Task Odds");
+        title.setForeground(ACCENT);
+        title.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 17));
+        content.add(title, BorderLayout.NORTH);
+
+        JPanel guide = new JPanel();
+        guide.setLayout(new BoxLayout(guide, BoxLayout.Y_AXIS));
+        guide.setOpaque(false);
+        guide.setBorder(BorderFactory.createEmptyBorder(2, 2, 4, 6));
+        addGuideSection(guide, "Choose and find a task",
+            "Select a task or search. Star it to add it to Favourites; starred tasks stay in the A–Z list too.");
+        addGuideSection(guide, "Read assignment chances",
+            "Odds use your account checks, each master's eligible tasks and saved blocks.");
+        addGuideSection(guide, "Keep block lists current",
+            "Sync each master from Slayer Rewards > Tasks. Saved manual or imported lists remain active until replaced; a master with no saved list assumes no blocks.");
+        addGuideSection(guide, "Mortimer",
+            "His chance is among available offers. Hover for modifier odds; ranges are estimates, not confirmed in-game.");
+        addGuideSection(guide, "Use the odds tools",
+            "Compare master odds. What-if preview tests changes without saving them.");
+        addGuideSection(guide, "Routing",
+            "Enable routing in Side panel settings. Best-master routing needs Shortest Path; Mortimer also needs a recorded location.");
+        javax.swing.JScrollPane guideScroll = new javax.swing.JScrollPane(guide);
+        guideScroll.setBorder(BorderFactory.createLineBorder(EDGE));
+        guideScroll.setHorizontalScrollBarPolicy(javax.swing.JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        guideScroll.getViewport().setBackground(BACKGROUND);
+        guideScroll.setPreferredSize(new Dimension(470, 410));
+        content.add(guideScroll, BorderLayout.CENTER);
+
+        JButton close = new JButton("Close");
+        close.setForeground(ACCENT);
+        close.setBackground(CARD);
+        close.setBorder(new RoundedBorder(EDGE));
+        close.addActionListener(event -> dialog.dispose());
+        JPanel closeRow = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT, 0, 0));
+        closeRow.setOpaque(false);
+        closeRow.add(close);
+        content.add(closeRow, BorderLayout.SOUTH);
+
+        dialog.setContentPane(content);
+        dialog.setDefaultCloseOperation(javax.swing.WindowConstants.DISPOSE_ON_CLOSE);
+        dialog.pack();
+        dialog.setLocationRelativeTo(this);
+        dialog.setVisible(true);
+    }
+
+    private void addGuideSection(JPanel parent, String heading, String text)
+    {
+        JPanel section = new JPanel(new BorderLayout(0, 2));
+        section.setOpaque(true);
+        section.setBackground(CARD);
+        section.setBorder(BorderFactory.createCompoundBorder(new RoundedBorder(EDGE),
+            BorderFactory.createEmptyBorder(4, 7, 4, 7)));
+        section.setAlignmentX(LEFT_ALIGNMENT);
+
+        JLabel title = new JLabel(heading);
+        title.setForeground(ACCENT);
+        title.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 11));
+        section.add(title, BorderLayout.NORTH);
+
+        Font bodyFont = new Font(Font.SANS_SERIF, Font.PLAIN, 11);
+        JLabel copy = new JLabel("<html>" + wrapGuideText(text, bodyFont, 410) + "</html>");
+        copy.setFont(bodyFont);
+        copy.setForeground(INK);
+        copy.setVerticalAlignment(SwingConstants.TOP);
+        section.add(copy, BorderLayout.CENTER);
+        Dimension sectionSize = section.getPreferredSize();
+        section.setPreferredSize(new Dimension(450, sectionSize.height));
+        section.setMaximumSize(new Dimension(450, sectionSize.height));
+        parent.add(section);
+        parent.add(Box.createVerticalStrut(4));
+    }
+
+    private static String wrapGuideText(String text, Font font, int maxWidth)
+    {
+        java.awt.FontMetrics metrics = new JLabel().getFontMetrics(font);
+        StringBuilder wrapped = new StringBuilder("<div>");
+        StringBuilder line = new StringBuilder();
+        for (String word : text.split("\\s+"))
+        {
+            String candidate = line.length() == 0 ? word : line + " " + word;
+            if (line.length() > 0 && metrics.stringWidth(candidate) > maxWidth)
+            {
+                wrapped.append(escapeHtml(line.toString())).append("<br>");
+                line.setLength(0);
+                line.append(word);
+            }
+            else
+            {
+                if (line.length() > 0) line.append(' ');
+                line.append(word);
+            }
+        }
+        if (line.length() > 0) wrapped.append(escapeHtml(line.toString()));
+        return wrapped.append("</div>").toString();
+    }
+
     private void showReleaseNotes()
     {
         javax.swing.JDialog dialog = new javax.swing.JDialog(SwingUtilities.getWindowAncestor(this),
@@ -790,15 +1171,32 @@ final class SlayerOddsPanel extends PluginPanel
         JPanel content = new JPanel(new BorderLayout(0, 10));
         content.setBackground(BACKGROUND);
         content.setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
-        JLabel highlights = new JLabel("<html><b>Slayer Task Odds 2.0.1</b><br><br>"
-            + "• Fixed full release notes in the Plugin Hub version<br>"
-            + "• Fixed the Fractured Archive footer alignment<br>"
-            + "• Fixed the 0.00% masters section after settings change<br>"
-            + "• Reduced the parchment texture size for the Plugin Hub<br>"
-            + "• Added a theme-settings hint at the top of the panel</html>");
+        JLabel highlights = new JLabel("<html><div style='width:440px'><b>Slayer Task Odds 2.5</b><br><br>"
+            + "• Failed syncs stay visible for lists mixing imported and manual blocks<br>"
+            + "• Account requirement text wraps more cleanly in narrow panels<br><br>"
+            + "<b>Slayer Task Odds 2.0.0</b><br><br>"
+            + "• Added Mortimer and his task modifier breakdown<br>"
+            + "• Character-specific block lists and clearer sync status<br>"
+            + "• Per-master warnings for old or unconfirmed blocks<br>"
+            + "• Master access and account requirement checks<br>"
+            + "• Three panel themes, including the Fractured Archive<br>"
+            + "• Parchment or maroon and gold for Legacy and Scroll<br>"
+            + "• Mortimer task-choice odds and optional routing<br>"
+            + "• More reliable syncing and automatic retries<br>"
+            + "• Clearer layouts, portraits and performance improvements<br><br>"
+            + "<b>Slayer Task Odds 2.0.1</b><br><br>"
+            + "• Fixed the full changelist appearing blank in the Plugin Hub version by including the release notes in the packaged plugin.<br>"
+            + "• Fixed the Fractured Archive theme's ‘Click me!’ hint appearing on a separate line from ‘What's new’.<br>"
+            + "• Fixed the 0.00% masters section remaining expanded when its masters were disabled and re-enabled, or the hide setting was switched off and on.<br>"
+            + "• Reduced the parchment texture's decoded size to address a Plugin Hub oversized-image build error, and trimmed its bright top edge.<br>"
+            + "• Added a small hint at the top of the panel explaining where to change themes.</div></html>");
         highlights.setForeground(INK);
         highlights.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 13));
-        content.add(highlights, BorderLayout.NORTH);
+        javax.swing.JScrollPane highlightsScroll = new javax.swing.JScrollPane(highlights);
+        highlightsScroll.setBorder(BorderFactory.createEmptyBorder());
+        highlightsScroll.getViewport().setBackground(BACKGROUND);
+        highlightsScroll.setPreferredSize(new Dimension(470, Math.min(highlights.getPreferredSize().height, 380)));
+        content.add(highlightsScroll, BorderLayout.NORTH);
         StringBuilder html = new StringBuilder("<html><body style='font-family:sans-serif;font-size:12pt;color:")
             .append(String.format("#%02x%02x%02x", INK.getRed(), INK.getGreen(), INK.getBlue()))
             .append("'>");
@@ -837,7 +1235,14 @@ final class SlayerOddsPanel extends PluginPanel
 
     void restoreExpansion(SlayerOddsPanel previous)
     {
+        taskFinderToggle.setSelected(previous.taskFinderToggle.isSelected());
+        taskFinderContent.setVisible(previous.taskFinderToggle.isSelected());
+        taskSearchField.setText(previous.taskSearchField.getText());
         expandedBlockMasters.addAll(previous.expandedBlockMasters);
+        oddsToolsToggle.setSelected(previous.oddsToolsToggle.isSelected());
+        oddsActions.setVisible(previous.oddsToolsToggle.isSelected());
+        blockStatusToggle.setSelected(previous.blockStatusToggle.isSelected());
+        blockStatusList.setVisible(previous.blockStatusToggle.isSelected());
         blockToggle.setSelected(previous.blockToggle.isSelected());
         blockEditor.setVisible(previous.blockToggle.isSelected());
         requirementsToggle.setSelected(previous.requirementsToggle.isSelected());
@@ -1015,6 +1420,46 @@ final class SlayerOddsPanel extends PluginPanel
         }
     }
 
+    private void styleOddsAction(ThemeActionButton button)
+    {
+        button.setUI(new javax.swing.plaf.basic.BasicButtonUI());
+        button.setFont(pageFont(Font.BOLD, 11));
+        button.setForeground(ACCENT);
+        button.setBackground(CARD);
+        button.setOpaque(false);
+        button.setContentAreaFilled(false);
+        button.setFocusPainted(false);
+        button.setBorder(BorderFactory.createCompoundBorder(new RoundedBorder(EDGE),
+            BorderFactory.createEmptyBorder(4, 8, 4, 8)));
+        button.setHorizontalAlignment(SwingConstants.CENTER);
+        button.setAlignmentX(CENTER_ALIGNMENT);
+        button.setMinimumSize(new Dimension(0, 30));
+        button.setPreferredSize(new Dimension(210, 30));
+        button.setMaximumSize(new Dimension(Integer.MAX_VALUE, 30));
+    }
+
+    private final class ThemeActionButton extends JButton
+    {
+        private ThemeActionButton(String text)
+        {
+            super(text);
+            setRolloverEnabled(true);
+        }
+
+        @Override protected void paintComponent(Graphics graphics)
+        {
+            Graphics2D g = (Graphics2D) graphics.create();
+            try
+            {
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g.setColor(getModel().isRollover() || getModel().isPressed() ? ACTIVE_PAPER : CARD);
+                g.fillRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 8, 8);
+            }
+            finally { g.dispose(); }
+            super.paintComponent(graphics);
+        }
+    }
+
     @Override
     public void paint(Graphics graphics)
     {
@@ -1093,7 +1538,7 @@ final class SlayerOddsPanel extends PluginPanel
         button.setOpaque(false);
         button.setContentAreaFilled(false);
         button.setForeground(cardLayout ? ACCENT : INK);
-        if (button == blockToggle || button == requirementsToggle || button == zeroToggle || button == mortimerToggle || button == modifierToggle)
+        if (button == blockToggle || button == blockStatusToggle || button == oddsToolsToggle || button == taskFinderToggle || button == requirementsToggle || button == zeroToggle || button == mortimerToggle || button == modifierToggle)
         {
             javax.swing.Icon disclosure = new javax.swing.Icon()
             {
@@ -1120,7 +1565,7 @@ final class SlayerOddsPanel extends PluginPanel
                 Graphics2D g = (Graphics2D) graphics.create();
                 try
                 {
-                    if (button == blockToggle || button == requirementsToggle)
+                    if (button == blockToggle || button == blockStatusToggle || button == oddsToolsToggle || button == taskFinderToggle || button == requirementsToggle)
                     {
                         g.setColor(EDGE);
                         g.drawLine(x, y + height - 1, x + width - 1, y + height - 1);
@@ -1344,7 +1789,7 @@ final class SlayerOddsPanel extends PluginPanel
         // Reserve the panel and card insets, scrollbar and the check column.
         int sidebar = getWidth() > 0 ? getWidth() : 220;
         int pixels = Math.max(90, sidebar - (centered ? 77 : 92));
-        JLabel label = new JLabel("<html><div style='width:" + (pixels * 3 / 4)
+        JLabel label = new JLabel("<html><div style='width:" + pixels
             + "px;text-align:" + (centered ? "center" : "left") + "'>" + escapeHtml(text) + "</div></html>");
         label.setHorizontalAlignment(centered ? SwingConstants.CENTER : SwingConstants.LEFT);
         return label;
@@ -1408,6 +1853,16 @@ final class SlayerOddsPanel extends PluginPanel
     void showLoggedOut(SlayerMaster lastSynced, long syncedAt)
     {
         resultList.removeAll();
+        oddsToolsSection.setVisible(false);
+        mortimerToolsDivider.setVisible(false);
+        taskFinderToggle.setVisible(false);
+        taskFinderToggle.setSelected(false);
+        taskFinderContent.setVisible(false);
+        taskFinderSection.setVisible(false);
+        displayedTask = null;
+        availableTaskNames = Collections.emptyList();
+        updateFavoriteTaskButton(null);
+        updateTaskFinder();
         approximationHint.setVisible(false);
         zeroList.removeAll();
         mortimerList.removeAll();
@@ -1438,6 +1893,12 @@ final class SlayerOddsPanel extends PluginPanel
         if (!cardLayout) status.setVisible(false);
         requirements.removeAll();
         lastRequirementsSnapshot = null;
+        blockStatusList.removeAll();
+        blockStatusList.setVisible(false);
+        blockStatusToggle.setSelected(false);
+        blockStatusToggle.setEnabled(false);
+        blockStatusToggle.setToolTipText("Log in to see character block list status.");
+        lastBlockStatusSnapshot = null;
         blockEditor.removeAll();
         blockBoxes.clear();
         lastBlockEditorSnapshot = null;
@@ -1507,10 +1968,146 @@ final class SlayerOddsPanel extends PluginPanel
         repaint();
     }
 
+    private boolean isFavoriteTask(String task)
+    {
+        return task != null && favoriteTasks.contains(SlayerTaskChoice.identity(task));
+    }
+
+    private static boolean isTaskFinderSectionHeader(String value)
+    {
+        return FINDER_FAVOURITES_HEADER.equals(value) || FINDER_ALPHABETICAL_HEADER.equals(value);
+    }
+
+    private void updateFavoriteTaskButton(String task)
+    {
+        boolean selected = task != null;
+        boolean favorite = isFavoriteTask(task);
+        favoriteTaskButton.setVisible(true);
+        favoriteTaskButton.setEnabled(selected);
+        favoriteTaskButton.setText(favorite ? "★" : "☆");
+        favoriteTaskButton.setForeground(selected ? ACCENT : MUTED);
+        favoriteTaskActionLabel.setText(selected
+            ? favorite ? "Remove favourite" : "Favourite selected task"
+            : "Select a task to favourite");
+        favoriteTaskActionLabel.setForeground(selected ? ACCENT : MUTED);
+        favoriteTaskButton.setToolTipText(task == null ? "Select a task to add it to favourites"
+            : favorite ? "Remove " + task + " from favourites" : "Add " + task + " to favourites");
+        favoriteTaskActionRow.setToolTipText(favoriteTaskButton.getToolTipText());
+        favoriteTaskActionLabel.setToolTipText(favoriteTaskButton.getToolTipText());
+        favoriteTaskButton.getAccessibleContext().setAccessibleName(task == null ? "Favourite selected Slayer task"
+            : favorite ? "Remove " + task + " from favourites" : "Add " + task + " to favourites");
+    }
+
+    private void toggleCurrentTaskFavorite()
+    {
+        if (displayedTask == null) return;
+        boolean favorite = !isFavoriteTask(displayedTask);
+        String key = SlayerTaskChoice.identity(displayedTask);
+        if (favorite) favoriteTasks.add(key);
+        else favoriteTasks.remove(key);
+        updateFavoriteTaskButton(displayedTask);
+        favoriteTaskChange.accept(displayedTask, favorite);
+        updateTaskFinder();
+    }
+
+    private void chooseFinderTask(String task)
+    {
+        taskFinderToggle.setSelected(false);
+        taskFinderContent.setVisible(false);
+        taskSearchField.setText("");
+        revalidate();
+        repaint();
+        taskSelection.accept(task);
+    }
+
+    private void updateTaskFinder()
+    {
+        if (taskFinderResults == null) return;
+        String rawQuery = taskSearchField.getText().trim();
+        String normalizedQuery = rawQuery.isEmpty() ? ""
+            : SlayerTaskChoice.identity(rawQuery).toLowerCase(Locale.ROOT);
+        List<String> matches = new ArrayList<>();
+        for (String task : availableTaskNames)
+        {
+            if (normalizedQuery.isEmpty()
+                || SlayerTaskChoice.identity(task).toLowerCase(Locale.ROOT).contains(normalizedQuery))
+                matches.add(task);
+        }
+        matches.sort(String.CASE_INSENSITIVE_ORDER);
+        List<String> entries = new ArrayList<>(matches.size() + favoriteTasks.size() + 2);
+        if (normalizedQuery.isEmpty())
+        {
+            List<String> favourites = new ArrayList<>();
+            for (String match : matches)
+                if (isFavoriteTask(match)) favourites.add(match);
+            if (!favourites.isEmpty())
+            {
+                entries.add(FINDER_FAVOURITES_HEADER);
+                entries.addAll(favourites);
+            }
+            entries.add(FINDER_ALPHABETICAL_HEADER);
+        }
+        entries.addAll(matches);
+        updatingTaskFinder = true;
+        try
+        {
+            taskFinderModel.clear();
+            for (String entry : entries) taskFinderModel.addElement(entry);
+            taskFinderResults.clearSelection();
+        }
+        finally { updatingTaskFinder = false; }
+
+        if (normalizedQuery.isEmpty())
+        {
+            taskFinderHeading.setText("ALL TASKS · " + matches.size());
+        }
+        else
+        {
+            taskFinderHeading.setText("MATCHING TASKS · " + matches.size());
+        }
+        taskFinderHint.setVisible(true);
+        taskFinderHint.setText(matches.isEmpty() ? "No tasks match that search."
+            : normalizedQuery.isEmpty() ? "Favourites also appear in A–Z."
+            : "Click a task to select it.");
+        taskFinderScroll.setVisible(!matches.isEmpty());
+        taskFinderScroll.setVerticalScrollBarPolicy(entries.size() > taskFinderResults.getVisibleRowCount()
+            ? javax.swing.JScrollPane.VERTICAL_SCROLLBAR_ALWAYS : javax.swing.JScrollPane.VERTICAL_SCROLLBAR_NEVER);
+        if (taskFinderToggle.isSelected())
+            taskFinderSection.setMaximumSize(new Dimension(Integer.MAX_VALUE,
+                taskFinderSection.getPreferredSize().height));
+        revalidate();
+        repaint();
+    }
+
+    void showResults(List<String> allMonsters, String selected, SlayerMaster detected,
+        List<SlayerMaster> masters, List<SlayerOdds.Result> results, PlayerState state,
+        boolean hideZeroChanceMasters, boolean showOddsTooltips, boolean showMortimerSection,
+        boolean expandMortimerSection, boolean showMortimerModifiers,
+        Set<SlayerMaster> unsyncedMasters, Set<SlayerMaster> failedMasters)
+    {
+        showResults(allMonsters, selected, detected, masters, results, state,
+            hideZeroChanceMasters, showOddsTooltips, showMortimerSection, expandMortimerSection,
+            showMortimerModifiers, unsyncedMasters, failedMasters,
+            Collections.emptyMap(), Collections.emptyMap(), true);
+    }
+
     void showResults(List<String> allMonsters, String selected, SlayerMaster detected,
         List<SlayerMaster> masters, List<SlayerOdds.Result> results, PlayerState state,
         boolean hideZeroChanceMasters, boolean showOddsTooltips, boolean showMortimerSection, boolean expandMortimerSection, boolean showMortimerModifiers,
-        Set<SlayerMaster> unsyncedMasters, Set<SlayerMaster> failedMasters)
+        Set<SlayerMaster> unsyncedMasters, Set<SlayerMaster> failedMasters,
+        Map<SlayerMaster, List<SlayerTask>> taskTables, Map<SlayerMaster, Set<String>> effectiveBlocksByMaster)
+    {
+        showResults(allMonsters, selected, detected, masters, results, state,
+            hideZeroChanceMasters, showOddsTooltips, showMortimerSection, expandMortimerSection,
+            showMortimerModifiers, unsyncedMasters, failedMasters, taskTables, effectiveBlocksByMaster, true);
+    }
+
+    void showResults(List<String> allMonsters, String selected, SlayerMaster detected,
+        List<SlayerMaster> masters, List<SlayerOdds.Result> results, PlayerState state,
+        boolean hideZeroChanceMasters, boolean showOddsTooltips, boolean showMortimerSection, boolean expandMortimerSection, boolean showMortimerModifiers,
+        Set<SlayerMaster> unsyncedMasters, Set<SlayerMaster> failedMasters,
+        Map<SlayerMaster, List<SlayerTask>> taskTables, Map<SlayerMaster, Set<String>> effectiveBlocksByMaster,
+        boolean showOddsTools)
     {
         changing = true;
         try
@@ -1526,6 +2123,12 @@ final class SlayerOddsPanel extends PluginPanel
         taskName.setText("<html><div style='width:" + (archiveTheme ? 125 : 100) + "px'>" + escapeHtml(selected == null ? SELECT_TASK : selected) + "</div></html>");
         taskHeading.setText(selected == null ? "No task selected" : "Selected task");
         taskName.setToolTipText(selected);
+        availableTaskNames = new ArrayList<>(allMonsters == null ? Collections.emptyList() : allMonsters);
+        availableTaskNames.sort(String.CASE_INSENSITIVE_ORDER);
+        taskFinderToggle.setVisible(!availableTaskNames.isEmpty());
+        taskFinderSection.setVisible(!availableTaskNames.isEmpty());
+        updateFavoriteTaskButton(selected);
+        updateTaskFinder();
         portrait.setPreferredSize(cardLayout ? new Dimension(210, 70) : new Dimension(selected == null ? 48 : 72, 84));
         ImageIcon taskImage = images.forTask(selected);
         portrait.setIcon(selected == null && taskImage != null
@@ -1543,7 +2146,19 @@ final class SlayerOddsPanel extends PluginPanel
         approximationHint.setToolTipText("Marked odds use an unconfirmed or old block list, or the last saved list after a sync failure. Each master syncs separately.");
         resultList.removeAll();
         zeroList.removeAll();
+        comparisonTask = selected;
+        comparisonMasters = new ArrayList<>(masters);
+        comparisonResults = new ArrayList<>(results);
+        comparisonUnsyncedMasters = new HashSet<>(unsyncedMasters);
+        scenarioBaseState = state.copy();
+        scenarioMasters = new ArrayList<>(masters);
+        scenarioTaskTables = taskTables;
+        scenarioBlockLists = new EnumMap<>(SlayerMaster.class);
+        effectiveBlocksByMaster.forEach((master, blocks) -> scenarioBlockLists.put(master, new HashSet<>(blocks)));
+        oddsActions.setVisible(oddsToolsToggle.isSelected());
+        oddsToolsSection.setVisible(showOddsTools && selected != null && !masters.isEmpty());
         mortimerSection.setVisible(showMortimerSection);
+        mortimerToolsDivider.setVisible(mortimerSection.isVisible() && oddsToolsSection.isVisible());
         mortimerToggle.setVisible(showMortimerSection && expandMortimerSection);
         mortimerExpandable = expandMortimerSection;
         mortimerToggle.repaint();
@@ -1628,22 +2243,44 @@ final class SlayerOddsPanel extends PluginPanel
                     modifierGroup.setVisible(true);
                     modifierToggle.setVisible(true);
                     modifierDetails.setVisible(modifierToggle.isSelected());
+                    modifierDetails.add(modifierLabel("UNCONFIRMED ESTIMATES", ACCENT, Font.BOLD));
+                    modifierDetails.add(Box.createVerticalStrut(3));
                     for (String modifier : modifierRows)
                     {
                         int separator = modifier.indexOf(" · ");
-                        String title = separator < 0 ? modifier : modifier.substring(0, separator);
-                        String detail = separator < 0 ? "" : modifier.substring(separator + 3).replace(" | ", " · ");
+                        String titleAndEffect = separator < 0 ? modifier : modifier.substring(0, separator);
+                        String detail = separator < 0 ? "" : modifier.substring(separator + 3);
+                        int colon = titleAndEffect.indexOf(": ");
+                        String title = colon < 0 ? titleAndEffect : titleAndEffect.substring(0, colon);
+                        String effect = colon < 0 ? "" : titleAndEffect.substring(colon + 2);
                         JPanel modifierRow = new JPanel();
                         modifierRow.setLayout(new BoxLayout(modifierRow, BoxLayout.Y_AXIS));
                         modifierRow.setOpaque(false);
                         modifierRow.setAlignmentX(LEFT_ALIGNMENT);
                         modifierRow.add(modifierLabel(title, INK, cardLayout ? Font.BOLD : Font.ITALIC));
-                        if (!detail.isEmpty()) modifierRow.add(modifierLabel(detail, MUTED, cardLayout ? Font.PLAIN : Font.ITALIC));
+                        if (effect.equals("not available for this task"))
+                            modifierRow.add(modifierLabel("Not available for this task", MUTED, Font.PLAIN));
+                        else if (!effect.isEmpty())
+                        {
+                            modifierRow.add(modifierLabel("Proposed effect · " + effect, MUTED,
+                                cardLayout ? Font.PLAIN : Font.ITALIC));
+                            if (detail.startsWith("unlocks at "))
+                                modifierRow.add(modifierLabel("Unlocks at " + detail.substring("unlocks at ".length()), MUTED, Font.PLAIN));
+                            else if (detail.contains(" | "))
+                            {
+                                int split = detail.indexOf(" | ");
+                                String modifierChance = detail.substring(0, split).replace(" modifier", "");
+                                String taskAndModifierChance = detail.substring(split + 3)
+                                    .replace(" task + modifier", "");
+                                modifierRow.add(modifierLabel("Est. modifier chance · " + modifierChance, MUTED, Font.PLAIN));
+                                modifierRow.add(modifierLabel("Est. task + modifier · " + taskAndModifierChance, MUTED, Font.PLAIN));
+                            }
+                        }
                         modifierRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, modifierRow.getPreferredSize().height));
                         modifierDetails.add(modifierRow);
                         modifierDetails.add(Box.createVerticalStrut(7));
                     }
-                    JLabel explanation = modifierLabel("Estimates assume equal modifier chances. Ranges are proposed. Task + modifier means both appear in one offer. Solo only; cape repeats are separate.", MUTED, Font.ITALIC);
+                    JLabel explanation = modifierLabel("Proposed, unconfirmed values. Equal odds are assumed for unlocked modifiers. Task + modifier is one offer containing both; it does not raise assignment odds. Solo only; cape repeats excluded.", MUTED, Font.ITALIC);
                     modifierDetails.add(explanation);
                 }
                 boolean mortimerBest = result.chance() > 0 && result.chance() > bestRegularChance;
@@ -1727,6 +2364,7 @@ final class SlayerOddsPanel extends PluginPanel
             if (!blockWarning.isEmpty())
                 tooltip = tooltip.startsWith("<html>") ? tooltip.replaceFirst("<html>", "<html>" + blockWarning + "<br>") : blockWarning + tooltip;
             if (!showOddsTooltips) tooltip = null;
+            tooltip = wrapTooltip(tooltip);
             row.setToolTipText(tooltip);
             titleRow.setToolTipText(tooltip);
             master.setToolTipText(tooltip);
@@ -1779,6 +2417,377 @@ final class SlayerOddsPanel extends PluginPanel
         repaint();
     }
 
+    private void showMasterComparison()
+    {
+        if (comparisonTask == null || comparisonMasters.isEmpty()
+            || comparisonMasters.size() != comparisonResults.size())
+            return;
+
+        int dialogWidth = popupContentWidth(500);
+        int detailWidth = Math.max(230, dialogWidth - 80);
+        double highestChance = comparisonResults.stream()
+            .mapToDouble(SlayerOdds.Result::chance)
+            .max().orElse(0.0);
+
+        JPanel content = new JPanel();
+        content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
+        content.setBackground(BACKGROUND);
+        content.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
+
+        JLabel task = new JLabel(comparisonTask);
+        task.setFont(pageFont(Font.BOLD, 16));
+        task.setForeground(INK);
+        task.setAlignmentX(LEFT_ALIGNMENT);
+        content.add(task);
+
+        JLabel context = new JLabel("Enabled masters · ranked by chance");
+        context.setFont(pageFont(Font.PLAIN, 11));
+        context.setForeground(MUTED);
+        context.setAlignmentX(LEFT_ALIGNMENT);
+        content.add(context);
+        content.add(Box.createVerticalStrut(8));
+
+        for (int i = 0; i < comparisonMasters.size(); i++)
+        {
+            SlayerMaster master = comparisonMasters.get(i);
+            SlayerOdds.Result result = comparisonResults.get(i);
+            double chance = result.chance();
+
+            JPanel row = new JPanel();
+            row.setLayout(new BoxLayout(row, BoxLayout.Y_AXIS));
+            row.setBackground(CARD);
+            row.setBorder(BorderFactory.createCompoundBorder(new RoundedBorder(EDGE),
+                BorderFactory.createEmptyBorder(7, 9, 7, 9)));
+            row.setAlignmentX(LEFT_ALIGNMENT);
+            row.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
+
+            JPanel titleRow = new JPanel(new BorderLayout(8, 0));
+            titleRow.setOpaque(false);
+            JLabel name = new JLabel((i + 1) + ". " + master.displayName);
+            name.setFont(pageFont(Font.BOLD, 13));
+            name.setForeground(INK);
+            titleRow.add(name, BorderLayout.CENTER);
+
+            String mark = comparisonUnsyncedMasters.contains(master) ? "~" : "";
+            JLabel value = new JLabel(mark + String.format(Locale.ROOT, "%.2f%%", chance * 100.0));
+            value.setFont(pageFont(Font.BOLD, 13));
+            value.setForeground(ACCENT);
+            titleRow.add(value, BorderLayout.EAST);
+            row.add(titleRow);
+
+            javax.swing.JProgressBar relativeChance = new javax.swing.JProgressBar(0, 1000);
+            relativeChance.setUI(new javax.swing.plaf.basic.BasicProgressBarUI());
+            relativeChance.setValue(highestChance <= 0.0 ? 0
+                : (int) Math.round(Math.max(0.0, Math.min(1.0, chance / highestChance)) * 1000.0));
+            relativeChance.setForeground(ACCENT);
+            relativeChance.setBackground(ACTIVE_PAPER);
+            relativeChance.setBorderPainted(false);
+            relativeChance.setStringPainted(false);
+            relativeChance.setOpaque(true);
+            relativeChance.setPreferredSize(new Dimension(320, 7));
+            relativeChance.setMinimumSize(new Dimension(80, 7));
+            relativeChance.setMaximumSize(new Dimension(Integer.MAX_VALUE, 7));
+            relativeChance.getAccessibleContext().setAccessibleName(master.displayName
+                + " chance relative to the highest enabled master");
+            relativeChance.setToolTipText(highestChance <= 0.0 ? "No enabled master currently has a positive chance."
+                : String.format(Locale.ROOT, "%.1f%% of the highest enabled master's chance.",
+                    chance / highestChance * 100.0));
+            row.add(Box.createVerticalStrut(4));
+            row.add(relativeChance);
+
+            String detail;
+            if (result.explanation().startsWith("Requirements not met: "))
+                detail = "Master requirements not met · " + result.explanation().substring("Requirements not met: ".length());
+            else if (chance > 0.0)
+                detail = result.count + " eligible tasks · " + result.formula();
+            else
+                detail = "Requirements met · " + briefExplanation(result.explanation());
+
+            JLabel explanation = new JLabel("<html><div style='width:" + detailWidth + "px'>"
+                + escapeHtml(detail) + "</div></html>");
+            explanation.setFont(pageFont(Font.PLAIN, 11));
+            explanation.setForeground(MUTED);
+            explanation.setAlignmentX(LEFT_ALIGNMENT);
+            explanation.setToolTipText(result.explanation() + " Weight calculation: "
+                + result.formula() + "; " + result.count + " eligible tasks.");
+            row.add(Box.createVerticalStrut(3));
+            row.add(explanation);
+            row.setToolTipText(explanation.getToolTipText());
+
+            content.add(row);
+            content.add(Box.createVerticalStrut(6));
+        }
+
+        JLabel estimateNote = new JLabel("~ marks odds based on block lists that need confirming.");
+        estimateNote.setFont(pageFont(Font.ITALIC, 10));
+        estimateNote.setForeground(MUTED);
+        estimateNote.setAlignmentX(LEFT_ALIGNMENT);
+        content.add(estimateNote);
+
+        Dimension contentSize = content.getPreferredSize();
+        int contentWidth = Math.max(240, dialogWidth - 20);
+        content.setPreferredSize(new Dimension(contentWidth, contentSize.height));
+        content.setMinimumSize(new Dimension(contentWidth, 0));
+        content.setMaximumSize(new Dimension(contentWidth, Integer.MAX_VALUE));
+        javax.swing.JScrollPane scroll = new javax.swing.JScrollPane(content);
+        scroll.setBorder(BorderFactory.createEmptyBorder());
+        scroll.getViewport().setBackground(BACKGROUND);
+        scroll.setHorizontalScrollBarPolicy(javax.swing.ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        scroll.setPreferredSize(new Dimension(dialogWidth, Math.min(600,
+            Math.max(180, content.getPreferredSize().height))));
+        javax.swing.JOptionPane.showMessageDialog(this, scroll,
+            "Compare masters", javax.swing.JOptionPane.PLAIN_MESSAGE);
+    }
+
+    private void showWhatIfPreview()
+    {
+        if (comparisonTask == null || scenarioBaseState == null || scenarioMasters.isEmpty())
+            return;
+
+        int dialogWidth = popupContentWidth(500);
+        int detailWidth = Math.max(230, dialogWidth - 80);
+        PlayerState startingState = scenarioBaseState.copy();
+        int startingSlayer = Math.max(1, Math.min(99, startingState.stats.getOrDefault("Slayer", 1)));
+        int startingCombat = Math.max(3, Math.min(126, startingState.stats.getOrDefault("Combat", 3)));
+        JSpinner slayerLevel = new JSpinner(new javax.swing.SpinnerNumberModel(startingSlayer, 1, 99, 1));
+        JSpinner combatLevel = new JSpinner(new javax.swing.SpinnerNumberModel(startingCombat, 3, 126, 1));
+
+        JPanel content = new JPanel();
+        content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
+        content.setBackground(BACKGROUND);
+        content.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
+
+        JLabel title = new JLabel(comparisonTask);
+        title.setFont(pageFont(Font.BOLD, 16));
+        title.setForeground(INK);
+        title.setAlignmentX(LEFT_ALIGNMENT);
+        content.add(title);
+
+        JLabel intro = new JLabel("Preview only · changes here are never saved");
+        intro.setFont(pageFont(Font.PLAIN, 11));
+        intro.setForeground(MUTED);
+        intro.setAlignmentX(LEFT_ALIGNMENT);
+        content.add(intro);
+        content.add(Box.createVerticalStrut(8));
+
+        JPanel stats = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEFT, 10, 0));
+        stats.setOpaque(false);
+        stats.add(scenarioSpinner("Slayer level", slayerLevel));
+        stats.add(scenarioSpinner("Combat level", combatLevel));
+        stats.setAlignmentX(LEFT_ALIGNMENT);
+        stats.setPreferredSize(new Dimension(330, 48));
+        stats.setMaximumSize(new Dimension(330, 48));
+        content.add(stats);
+        content.add(Box.createVerticalStrut(8));
+
+        JLabel unlockHeading = new JLabel("Hypothetical Slayer unlocks");
+        unlockHeading.setFont(pageFont(Font.BOLD, 12));
+        unlockHeading.setForeground(INK);
+        unlockHeading.setAlignmentX(LEFT_ALIGNMENT);
+        content.add(unlockHeading);
+
+        JPanel unlocks = new JPanel();
+        unlocks.setLayout(new BoxLayout(unlocks, BoxLayout.Y_AXIS));
+        unlocks.setOpaque(false);
+        unlocks.setBorder(BorderFactory.createEmptyBorder(2, 4, 3, 0));
+        Map<String, javax.swing.JCheckBox> unlockToggles = new java.util.LinkedHashMap<>();
+        for (String unlock : PlayerStateReader.unlockNames())
+        {
+            String label = "Stop the Wyvern".equals(unlock)
+                ? "Stop the Wyvern toggle is on (excludes Wyverns)" : unlock;
+            javax.swing.JCheckBox toggle = new javax.swing.JCheckBox(label,
+                startingState.unlocks.contains(unlock));
+            toggle.setFont(pageFont(Font.PLAIN, 11));
+            toggle.setForeground(INK);
+            toggle.setOpaque(false);
+            toggle.setAlignmentX(LEFT_ALIGNMENT);
+            unlockToggles.put(unlock, toggle);
+            unlocks.add(toggle);
+        }
+        content.add(unlocks);
+
+        javax.swing.JCheckBox blockSelectedTask = new javax.swing.JCheckBox(
+            "Treat this task as blocked for enabled masters");
+        blockSelectedTask.setFont(pageFont(Font.PLAIN, 11));
+        blockSelectedTask.setForeground(INK);
+        blockSelectedTask.setOpaque(false);
+        blockSelectedTask.setAlignmentX(LEFT_ALIGNMENT);
+        blockSelectedTask.setToolTipText("Adds a hypothetical block to each enabled master's calculation only; saved lists are unchanged.");
+        content.add(Box.createVerticalStrut(4));
+        content.add(blockSelectedTask);
+        content.add(Box.createVerticalStrut(8));
+
+        JLabel resultHeading = new JLabel("Preview odds");
+        resultHeading.setFont(pageFont(Font.BOLD, 13));
+        resultHeading.setForeground(INK);
+        resultHeading.setAlignmentX(LEFT_ALIGNMENT);
+        content.add(resultHeading);
+
+        JPanel previewResults = new JPanel();
+        previewResults.setLayout(new BoxLayout(previewResults, BoxLayout.Y_AXIS));
+        previewResults.setOpaque(false);
+        previewResults.setAlignmentX(LEFT_ALIGNMENT);
+        content.add(previewResults);
+
+        Runnable updatePreview = () -> {
+            PlayerState hypothetical = startingState.copy();
+            hypothetical.stats.put("Slayer", (Integer) slayerLevel.getValue());
+            hypothetical.stats.put("Combat", (Integer) combatLevel.getValue());
+            for (Map.Entry<String, javax.swing.JCheckBox> entry : unlockToggles.entrySet())
+            {
+                if (entry.getValue().isSelected()) hypothetical.unlocks.add(entry.getKey());
+                else hypothetical.unlocks.remove(entry.getKey());
+            }
+
+            Map<SlayerMaster, SlayerOdds.Result> updated = new EnumMap<>(SlayerMaster.class);
+            for (SlayerMaster master : scenarioMasters)
+            {
+                List<SlayerTask> tasks = scenarioTaskTables.get(master);
+                if (tasks == null) continue;
+                Set<String> blocks = new HashSet<>(scenarioBlockLists.getOrDefault(master, Collections.emptySet()));
+                if (blockSelectedTask.isSelected())
+                    blocks.add(SlayerTaskChoice.identity(comparisonTask));
+                updated.put(master, SlayerOdds.calculateForMaster(master, tasks, comparisonTask, blocks, hypothetical));
+            }
+
+            List<SlayerMaster> ranked = new ArrayList<>(updated.keySet());
+            ranked.sort(java.util.Comparator
+                .comparingDouble((SlayerMaster master) -> updated.get(master).chance()).reversed()
+                .thenComparingInt(Enum::ordinal));
+            double highest = ranked.stream().mapToDouble(master -> updated.get(master).chance()).max().orElse(0.0);
+
+            previewResults.removeAll();
+            for (int i = 0; i < ranked.size(); i++)
+            {
+                SlayerMaster master = ranked.get(i);
+                SlayerOdds.Result result = updated.get(master);
+                double chance = result.chance();
+
+                JPanel row = new JPanel();
+                row.setLayout(new BoxLayout(row, BoxLayout.Y_AXIS));
+                row.setBackground(CARD);
+                row.setBorder(BorderFactory.createCompoundBorder(new RoundedBorder(EDGE),
+                    BorderFactory.createEmptyBorder(6, 8, 6, 8)));
+                row.setAlignmentX(LEFT_ALIGNMENT);
+                row.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
+
+                JPanel heading = new JPanel(new BorderLayout(8, 0));
+                heading.setOpaque(false);
+                JLabel masterName = new JLabel((i + 1) + ". " + master.displayName);
+                masterName.setForeground(INK);
+                masterName.setFont(pageFont(Font.BOLD, 12));
+                heading.add(masterName, BorderLayout.CENTER);
+                String approximate = comparisonUnsyncedMasters.contains(master) ? "~" : "";
+                JLabel odds = new JLabel(approximate + String.format(Locale.ROOT, "%.2f%%", chance * 100.0));
+                odds.setForeground(ACCENT);
+                odds.setFont(pageFont(Font.BOLD, 12));
+                heading.add(odds, BorderLayout.EAST);
+                row.add(heading);
+
+                javax.swing.JProgressBar bar = new javax.swing.JProgressBar(0, 1000);
+                bar.setUI(new javax.swing.plaf.basic.BasicProgressBarUI());
+                bar.setValue(highest <= 0.0 ? 0 : (int) Math.round(chance / highest * 1000.0));
+                bar.setForeground(ACCENT);
+                bar.setBackground(ACTIVE_PAPER);
+                bar.setBorderPainted(false);
+                bar.setOpaque(true);
+                bar.setPreferredSize(new Dimension(350, 7));
+                bar.setMaximumSize(new Dimension(Integer.MAX_VALUE, 7));
+                bar.getAccessibleContext().setAccessibleName(master.displayName
+                    + " preview chance relative to the highest enabled master");
+                row.add(Box.createVerticalStrut(3));
+                row.add(bar);
+
+                String detail;
+                if (result.explanation().startsWith("Requirements not met: "))
+                    detail = "Not eligible · " + result.explanation().substring("Requirements not met: ".length());
+                else if (chance > 0.0)
+                    detail = result.count + " eligible tasks · " + result.formula();
+                else
+                    detail = briefExplanation(result.explanation());
+            JLabel note = new JLabel("<html><div style='width:" + detailWidth + "px'>"
+                + escapeHtml(detail) + "</div></html>");
+                note.setFont(pageFont(Font.PLAIN, 10));
+                note.setForeground(MUTED);
+                note.setAlignmentX(LEFT_ALIGNMENT);
+                note.setToolTipText(result.explanation() + " Weight calculation: "
+                    + result.formula() + "; " + result.count + " eligible tasks.");
+                row.add(Box.createVerticalStrut(3));
+                row.add(note);
+                previewResults.add(row);
+                previewResults.add(Box.createVerticalStrut(4));
+            }
+            previewResults.revalidate();
+            previewResults.repaint();
+            content.revalidate();
+        };
+
+        slayerLevel.addChangeListener(event -> updatePreview.run());
+        combatLevel.addChangeListener(event -> updatePreview.run());
+        unlockToggles.values().forEach(toggle -> toggle.addActionListener(event -> updatePreview.run()));
+        blockSelectedTask.addActionListener(event -> updatePreview.run());
+        updatePreview.run();
+
+        Dimension contentSize = content.getPreferredSize();
+        int contentWidth = Math.max(240, dialogWidth - 20);
+        content.setPreferredSize(new Dimension(contentWidth, contentSize.height));
+        content.setMinimumSize(new Dimension(contentWidth, 0));
+        content.setMaximumSize(new Dimension(contentWidth, Integer.MAX_VALUE));
+        javax.swing.JScrollPane scroll = new javax.swing.JScrollPane(content);
+        scroll.setBorder(BorderFactory.createEmptyBorder());
+        scroll.getViewport().setBackground(BACKGROUND);
+        scroll.setHorizontalScrollBarPolicy(javax.swing.ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        scroll.setPreferredSize(new Dimension(dialogWidth, 600));
+        javax.swing.JOptionPane.showMessageDialog(this, scroll,
+            "What-if preview", javax.swing.JOptionPane.PLAIN_MESSAGE);
+    }
+
+    private JPanel scenarioSpinner(String labelText, JSpinner spinner)
+    {
+        JPanel field = new JPanel();
+        field.setLayout(new BoxLayout(field, BoxLayout.Y_AXIS));
+        field.setOpaque(false);
+        field.setPreferredSize(new Dimension(155, 48));
+        field.setMaximumSize(new Dimension(155, 48));
+        JLabel label = new JLabel(labelText);
+        label.setFont(pageFont(Font.PLAIN, 10));
+        label.setForeground(MUTED);
+        label.setAlignmentX(LEFT_ALIGNMENT);
+        field.add(label);
+        spinner.setFont(pageFont(Font.PLAIN, 12));
+        spinner.setPreferredSize(new Dimension(145, 26));
+        spinner.setMaximumSize(new Dimension(145, 26));
+        spinner.setAlignmentX(LEFT_ALIGNMENT);
+        field.add(spinner);
+        return field;
+    }
+
+    private int popupContentWidth(int preferredWidth)
+    {
+        java.awt.Window owner = SwingUtilities.getWindowAncestor(this);
+        int screenWidth = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment()
+            .getMaximumWindowBounds().width;
+        int availableWidth = owner == null || owner.getWidth() <= 0
+            ? screenWidth - 72 : Math.min(screenWidth, owner.getWidth()) - 72;
+        return Math.max(260, Math.min(preferredWidth, availableWidth));
+    }
+
+    private static String wrapTooltip(String tooltip)
+    {
+        if (tooltip == null || tooltip.isEmpty()) return tooltip;
+        String content = tooltip;
+        if (content.startsWith("<html>"))
+        {
+            content = content.substring(6);
+            if (content.endsWith("</html>")) content = content.substring(0, content.length() - 7);
+        }
+        else
+        {
+            content = escapeHtml(content);
+        }
+        return "<html><div style='width:300px'>" + content + "</div></html>";
+    }
+
     private JLabel modifierLabel(String text, Color color, int style)
     {
         int panelWidth = getWidth() > 0 ? getWidth() : 220;
@@ -1817,18 +2826,29 @@ final class SlayerOddsPanel extends PluginPanel
     void editBlocks(Map<SlayerMaster, List<String>> savedBlocks, Map<SlayerMaster, Long> syncTimes,
         Map<SlayerMaster, Long> manualTimes, Map<SlayerMaster, List<Boolean>> manualSlots, boolean legacyImported)
     {
+        editBlocks(savedBlocks, syncTimes, manualTimes, manualSlots, legacyImported,
+            java.util.EnumSet.allOf(SlayerMaster.class), Collections.emptySet());
+    }
+
+    void editBlocks(Map<SlayerMaster, List<String>> savedBlocks, Map<SlayerMaster, Long> syncTimes,
+        Map<SlayerMaster, Long> manualTimes, Map<SlayerMaster, List<Boolean>> manualSlots, boolean legacyImported,
+        Set<SlayerMaster> enabledMasters, Set<SlayerMaster> failedMasters)
+    {
         StringBuilder ages = new StringBuilder();
         for (SlayerMaster master : SlayerMaster.values())
         {
             long updatedAt = Math.max(syncTimes.getOrDefault(master, 0L), manualTimes.getOrDefault(master, 0L));
             ages.append(updatedAt == 0 || System.currentTimeMillis() - updatedAt > SlayerOddsPlugin.BLOCK_STALE_MILLIS);
         }
-        String snapshot = String.valueOf(savedBlocks) + syncTimes + manualTimes + manualSlots + legacyImported + ages;
+        String snapshot = String.valueOf(savedBlocks) + syncTimes + manualTimes + manualSlots + legacyImported + ages
+            + enabledMasters + failedMasters;
         if (snapshot.equals(lastBlockEditorSnapshot)) return;
         lastBlockEditorSnapshot = snapshot;
         changing = true;
         try
         {
+            updateBlockStatus(savedBlocks, syncTimes, manualTimes, manualSlots, legacyImported,
+                enabledMasters, failedMasters);
             blockEditor.removeAll();
             blockBoxes.clear();
             if (savedBlocks == null || savedBlocks.isEmpty())
@@ -1915,6 +2935,160 @@ final class SlayerOddsPanel extends PluginPanel
             }
         }
         finally { changing = false; revalidate(); repaint(); }
+    }
+
+    private void updateBlockStatus(Map<SlayerMaster, List<String>> savedBlocks,
+        Map<SlayerMaster, Long> syncTimes, Map<SlayerMaster, Long> manualTimes,
+        Map<SlayerMaster, List<Boolean>> manualSlots, boolean legacyImported,
+        Set<SlayerMaster> enabledMasters, Set<SlayerMaster> failedMasters)
+    {
+        String snapshot = String.valueOf(savedBlocks) + syncTimes + manualTimes + manualSlots
+            + legacyImported + enabledMasters + failedMasters;
+        for (SlayerMaster master : SlayerMaster.values())
+        {
+            long syncedAt = syncTimes.getOrDefault(master, 0L);
+            long manualAt = manualTimes.getOrDefault(master, 0L);
+            long updatedAt = Math.max(syncedAt, manualAt);
+            snapshot += updatedAt == 0 || System.currentTimeMillis() - updatedAt > SlayerOddsPlugin.BLOCK_STALE_MILLIS;
+        }
+        if (snapshot.equals(lastBlockStatusSnapshot)) return;
+        lastBlockStatusSnapshot = snapshot;
+
+        blockStatusList.removeAll();
+        blockStatusToggle.setEnabled(!enabledMasters.isEmpty());
+        blockStatusToggle.setToolTipText(enabledMasters.isEmpty()
+            ? "Enable at least one Slayer master to see its block list status"
+            : "Show sync and source status for enabled Slayer masters");
+        if (enabledMasters.isEmpty())
+        {
+            blockStatusList.setVisible(false);
+            blockStatusToggle.setSelected(false);
+            return;
+        }
+
+        blockStatusList.setBorder(BorderFactory.createCompoundBorder(new RoundedBorder(EDGE),
+            BorderFactory.createEmptyBorder(4, 6, 4, 6)));
+        int shownMasters = 0;
+        for (SlayerMaster master : SlayerMaster.values())
+        {
+            if (!enabledMasters.contains(master)) continue;
+            List<String> blocks = savedBlocks == null ? Collections.emptyList()
+                : savedBlocks.getOrDefault(master, Collections.emptyList());
+            BlockStatusInfo info = blockStatus(master, blocks, syncTimes, manualTimes, manualSlots,
+                legacyImported, failedMasters);
+
+            JPanel row = new JPanel();
+            row.setLayout(new BoxLayout(row, BoxLayout.Y_AXIS));
+            row.setOpaque(false);
+            row.setAlignmentX(LEFT_ALIGNMENT);
+            row.setBorder(BorderFactory.createEmptyBorder(4, 3, 4, 3));
+            JLabel name = new JLabel(master.displayName);
+            name.setForeground(INK);
+            name.setFont(pageFont(Font.BOLD, 12));
+            name.setAlignmentX(LEFT_ALIGNMENT);
+            JLabel statusLabel = new JLabel("<html><div style='width:"
+                + Math.max(125, (getWidth() > 0 ? getWidth() : 220) - 56)
+                + "px;text-align:left'>" + escapeHtml(info.text) + "</div></html>");
+            statusLabel.setForeground(info.color);
+            statusLabel.setFont(pageFont(Font.PLAIN, 10));
+            statusLabel.setToolTipText(info.tooltip);
+            statusLabel.setAlignmentX(LEFT_ALIGNMENT);
+            row.add(name);
+            row.add(statusLabel);
+            row.setMaximumSize(new Dimension(Integer.MAX_VALUE, row.getPreferredSize().height + 2));
+            blockStatusList.add(row);
+            shownMasters++;
+            if (shownMasters < enabledMasters.size())
+            {
+                JPanel divider = new JPanel();
+                divider.setBackground(EDGE);
+                divider.setMaximumSize(new Dimension(Integer.MAX_VALUE, 1));
+                divider.setPreferredSize(new Dimension(1, 1));
+                blockStatusList.add(divider);
+            }
+        }
+        blockStatusList.setVisible(blockStatusToggle.isSelected());
+    }
+
+    private BlockStatusInfo blockStatus(SlayerMaster master, List<String> blocks,
+        Map<SlayerMaster, Long> syncTimes, Map<SlayerMaster, Long> manualTimes,
+        Map<SlayerMaster, List<Boolean>> manualSlots, boolean legacyImported,
+        Set<SlayerMaster> failedMasters)
+    {
+        long syncedAt = syncTimes.getOrDefault(master, 0L);
+        long manualAt = manualTimes.getOrDefault(master, 0L);
+        boolean failed = failedMasters.contains(master);
+        boolean hasManual = manualAt > 0 || manualSlots.getOrDefault(master, Collections.emptyList()).contains(Boolean.TRUE);
+        boolean hasImported = false;
+        List<Boolean> manual = manualSlots.getOrDefault(master, Collections.emptyList());
+        if (legacyImported)
+        {
+            for (int i = 0; i < blocks.size(); i++)
+            {
+                SlayerTaskChoice choice = SlayerTaskChoice.fromStoredValue(blocks.get(i));
+                if ((i >= manual.size() || !Boolean.TRUE.equals(manual.get(i)))
+                    && choice != null && choice != SlayerTaskChoice.NONE)
+                {
+                    hasImported = true;
+                    break;
+                }
+            }
+        }
+
+        Color syncedColor = maroonTheme ? new Color(145, 211, 154) : new Color(47, 94, 51);
+        Color warningColor = maroonTheme ? ACCENT : new Color(139, 81, 49);
+        Color failedColor = maroonTheme ? new Color(235, 151, 143) : new Color(143, 55, 46);
+        if (syncedAt > 0)
+        {
+            long age = Math.max(0, System.currentTimeMillis() - syncedAt);
+            boolean stale = age > SlayerOddsPlugin.BLOCK_STALE_MILLIS;
+            String date = new SimpleDateFormat("d MMM yyyy, HH:mm", Locale.getDefault()).format(new Date(syncedAt));
+            if (failed)
+                return new BlockStatusInfo(stale ? "Sync failed · saved list is stale" : "Sync failed · saved sync retained", failedColor,
+                    "The latest sync attempt failed. Odds still use the last successful block list, synced " + date
+                        + (stale ? ". This saved list is over 7 days old." : "."));
+            if (stale)
+                return new BlockStatusInfo("Stale · sync to confirm", warningColor,
+                    "Last successful sync: " + date + ". Saved data is over 7 days old.");
+            return new BlockStatusInfo("Synced · up to date", syncedColor,
+                "Last successful sync: " + date + ". This character's saved block list is less than 7 days old.");
+        }
+        if (hasManual && hasImported)
+            return new BlockStatusInfo(failed ? "Manual + imported · sync failed" : "Manual + imported · sync to confirm",
+                failed ? failedColor : warningColor,
+                (failed ? "The latest sync attempt failed; the saved list is still in use. " : "")
+                    + "This list includes manual changes and older imported blocks. Imported entries are not confirmed for this character.");
+        if (hasManual)
+        {
+            boolean stale = manualAt > 0 && System.currentTimeMillis() - manualAt > SlayerOddsPlugin.BLOCK_STALE_MILLIS;
+            String date = manualAt > 0 ? new SimpleDateFormat("d MMM yyyy, HH:mm", Locale.getDefault()).format(new Date(manualAt)) : "unknown date";
+            return new BlockStatusInfo(failed ? "Manual · sync failed" : stale ? "Manual · over 7 days old" : "Manual · sync to confirm",
+                failed ? failedColor : warningColor,
+                "Manually entered block data; it has not been confirmed against this character's open Slayer task list. Last changed: " + date + ".");
+        }
+        if (hasImported)
+            return new BlockStatusInfo(failed ? "Imported · sync failed" : "Imported · character unconfirmed",
+                failed ? failedColor : warningColor,
+                "These blocks came from older plugin data and cannot be tied to this character. Sync this master's task list to confirm them.");
+        if (failed)
+            return new BlockStatusInfo("Sync failed · no blocks assumed", failedColor,
+                "The latest sync attempt failed and this master has no confirmed saved list. No blocks are assumed for the odds.");
+        return new BlockStatusInfo("Not synced · no blocks assumed", MUTED,
+            "This character has no confirmed block list for this master. No blocks are assumed for the odds.");
+    }
+
+    private static final class BlockStatusInfo
+    {
+        private final String text;
+        private final Color color;
+        private final String tooltip;
+
+        private BlockStatusInfo(String text, Color color, String tooltip)
+        {
+            this.text = text;
+            this.color = color;
+            this.tooltip = tooltip;
+        }
     }
 
     void invalidateBlockEditor()

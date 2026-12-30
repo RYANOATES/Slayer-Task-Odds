@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.5 - Unreleased
+
+### Bug Fixes
+
+- Kept sync failures visible for block lists that combine imported entries with manual changes.
+
+### Cosmetic Updates
+
+- Gave account requirement labels more room in the side panel to reduce unnecessary wrapping.
+
 ## 2.0.1 - 2026-11-12
 
 ### Bug Fixes

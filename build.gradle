@@ -11,7 +11,7 @@ repositories {
     mavenCentral()
 }
 
-def runeLiteVersion = '1.13.6'
+def runeLiteVersion = '1.13.10'
 
 dependencies {
     compileOnly group: 'net.runelite', name: 'client', version: runeLiteVersion
@@ -28,7 +28,7 @@ tasks.register('run', JavaExec) {
 }
 
 group = 'com.slayertaskodds'
-version = '2.0.1'
+version = '2.5'
 
 if (project.hasProperty('devBuildDir')) {
     layout.buildDirectory.set(file(project.property('devBuildDir')))

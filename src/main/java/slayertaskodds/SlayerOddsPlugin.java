@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -52,6 +53,7 @@ public class SlayerOddsPlugin extends Plugin
     private volatile SlayerOddsPanel panel;
     private NavigationButton navigation;
     private Map<SlayerMaster, List<SlayerTask>> tasks;
+    private final Set<String> favoriteTasks = new LinkedHashSet<>();
     private volatile String selectedMonster;
     private volatile boolean running;
     private volatile boolean syncing;
@@ -85,6 +87,7 @@ public class SlayerOddsPlugin extends Plugin
     protected void startUp()
     {
         tasks = TaskData.load(gson);
+        loadFavoriteTasks();
         loadedAccount = null;
         failedSyncs.clear();
         warnedUnsynced = false;
@@ -105,7 +108,7 @@ public class SlayerOddsPlugin extends Plugin
     {
         SlayerOddsPanel previous = panel;
         SlayerOddsPanel replacement = new SlayerOddsPanel(monster -> { selectedMonster = monster; refresh(); }, this::saveBlock,
-            this::requestSync, config.panelTheme(), config.panelLayout());
+            this::requestSync, config.panelTheme(), config.panelLayout(), favoriteTasks, this::saveFavoriteTask);
         if (previous != null) replacement.restoreExpansion(previous);
         NavigationButton replacementNavigation = NavigationButton.builder().tooltip("Slayer Task Odds")
             .icon(loadIcon()).priority(8).panel(replacement).build();
@@ -507,6 +510,7 @@ public class SlayerOddsPlugin extends Plugin
         List<String> monsters = TaskData.monsters(tasks);
         List<MasterOdds> ranked = new ArrayList<>();
         List<String> allBlocks = new ArrayList<>();
+        Map<SlayerMaster, Set<String>> effectiveBlocksByMaster = new EnumMap<>(SlayerMaster.class);
         Map<SlayerMaster, Long> syncTimes = new EnumMap<>(SlayerMaster.class);
         Map<SlayerMaster, Long> manualTimes = new EnumMap<>(SlayerMaster.class);
         boolean legacyImported = Boolean.TRUE.equals(configManager.getRSProfileConfiguration(SlayerOddsConfig.GROUP, "legacyBlocksImported", boolean.class));
@@ -532,16 +536,18 @@ public class SlayerOddsPlugin extends Plugin
             staleMasters.add(updatedAt == 0 || System.currentTimeMillis() - updatedAt > BLOCK_STALE_MILLIS);
             if ((syncedAt <= 0 || failedSyncs.contains(master) || System.currentTimeMillis() - updatedAt > BLOCK_STALE_MILLIS)
                 && enabled) unsynced.add(master);
+            Set<String> effectiveMasterBlocks = effectiveBlocks(blocks, syncedAt, manual, legacyImported);
+            effectiveBlocksByMaster.put(master, effectiveMasterBlocks);
             if (selectedMonster != null && enabled)
                 ranked.add(new MasterOdds(master, SlayerOdds.calculateForMaster(master, tasks.get(master),
-                    selectedMonster, effectiveBlocks(blocks, syncedAt, manual, legacyImported), state)));
+                    selectedMonster, effectiveMasterBlocks, state)));
         }
         warnUnsynced(unsynced);
         int fingerprint = Objects.hash(state.stats, state.quests, state.unlocks, state.other, state.currentTask, state.previousTaskMaster,
             state.slayerCapePerkActive, state.mortimerAccess, state.morytaniaAccess, state.slayerCompletionObserved, state.mortimerChoices, state.mortimerTasksCompleted, mortimerDestination,
             allBlocks, syncTimes, manualTimes, manualSlots, staleMasters, failedSyncs, legacyImported, enabledMasters, selectedMonster,
             detected, lastSyncedMaster, lastSyncedAt, lastFailure, syncing, config.hideZeroChanceMasters(),
-            config.showOddsTooltips(), config.routeToBestMaster(), config.showMortimer(), config.routeToMortimer(), config.expandMortimer(), config.showMortimerModifiers());
+            config.showOddsTooltips(), config.showOddsTools(), config.routeToBestMaster(), config.showMortimer(), config.routeToMortimer(), config.expandMortimer(), config.showMortimerModifiers());
         if (lastRender != null && lastRender == fingerprint) return;
         lastRender = fingerprint;
         ranked.sort(Comparator.comparingDouble((MasterOdds item) -> item.result.chance()).reversed()
@@ -569,9 +575,10 @@ public class SlayerOddsPlugin extends Plugin
             if (running && panel == target)
             {
                 target.showResults(monsters, selection, detected, masters, results, state,
-                    config.hideZeroChanceMasters(), config.showOddsTooltips(), config.showMortimer(), config.expandMortimer(), config.showMortimerModifiers(), unsynced, failures);
+                    config.hideZeroChanceMasters(), config.showOddsTooltips(), config.showMortimer(), config.expandMortimer(),
+                    config.showMortimerModifiers(), unsynced, failures, tasks, effectiveBlocksByMaster, config.showOddsTools());
                 target.showSyncStatus(syncedMaster, syncedAt, syncFailure, detected != null, currentlySyncing);
-                target.editBlocks(savedBlocks, syncTimes, manualTimes, manualSlots, legacyImported);
+                target.editBlocks(savedBlocks, syncTimes, manualTimes, manualSlots, legacyImported, enabledMasters, failures);
             }
         });
     }
@@ -613,6 +620,31 @@ public class SlayerOddsPlugin extends Plugin
             case MORTIMER: return config.showMortimer();
             default: return false;
         }
+    }
+
+    private void loadFavoriteTasks()
+    {
+        favoriteTasks.clear();
+        String saved = configManager.getConfiguration(SlayerOddsConfig.GROUP, "favoriteTasks");
+        if (saved == null || saved.trim().isEmpty()) return;
+        try
+        {
+            String[] values = gson.fromJson(saved, String[].class);
+            if (values != null)
+                for (String value : values)
+                    if (value != null && !value.trim().isEmpty())
+                        favoriteTasks.add(SlayerTaskChoice.identity(value));
+        }
+        catch (RuntimeException ignored) { favoriteTasks.clear(); }
+    }
+
+    private void saveFavoriteTask(String task, Boolean favorite)
+    {
+        if (task == null || favorite == null) return;
+        String key = SlayerTaskChoice.identity(task);
+        if (favorite) favoriteTasks.add(key);
+        else favoriteTasks.remove(key);
+        configManager.setConfiguration(SlayerOddsConfig.GROUP, "favoriteTasks", gson.toJson(favoriteTasks));
     }
 
     private long readTimestamp(String key)

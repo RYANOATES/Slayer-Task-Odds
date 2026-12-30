@@ -41,4 +41,23 @@ final class PlayerState
     {
         return task.bonusUnlock != null && unlocks.contains(task.bonusUnlock) ? task.bonusWeight : task.weight;
     }
+
+    PlayerState copy()
+    {
+        PlayerState copy = new PlayerState();
+        copy.checks.putAll(checks);
+        copy.stats.putAll(stats);
+        copy.quests.addAll(quests);
+        copy.unlocks.addAll(unlocks);
+        copy.other.addAll(other);
+        copy.currentTask = currentTask;
+        copy.previousTaskMaster = previousTaskMaster;
+        copy.slayerCapePerkActive = slayerCapePerkActive;
+        copy.mortimerAccess = mortimerAccess;
+        copy.morytaniaAccess = morytaniaAccess;
+        copy.slayerCompletionObserved = slayerCompletionObserved;
+        copy.mortimerTasksCompleted = mortimerTasksCompleted;
+        copy.mortimerChoices = mortimerChoices;
+        return copy;
+    }
 }

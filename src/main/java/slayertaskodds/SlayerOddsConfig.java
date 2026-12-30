@@ -28,6 +28,8 @@ public interface SlayerOddsConfig extends Config
 	default boolean hideZeroChanceMasters() { return false; }
 	@ConfigItem(keyName = "showOddsTooltips", name = "Show explanation tooltips", description = "Show task availability reasons and weight calculations when hovering over master cards", section = SlayerOddsConfig.display, position = 2)
 	default boolean showOddsTooltips() { return true; }
+	@ConfigItem(keyName = "showOddsTools", name = "Show Task Odds Tools", description = "Show the expandable Compare masters and What-if preview tools in the side panel", section = SlayerOddsConfig.display, position = 3)
+	default boolean showOddsTools() { return true; }
 	@ConfigItem(keyName = "routeToBestMaster", name = "Route to best master", description = "When the selected task's best master changes, ask Shortest Path to route to that Slayer master", section = SlayerOddsConfig.general, position = 1)
 	default boolean routeToBestMaster() { return false; }
 	@ConfigItem(keyName = "showMortimer", name = "Mortimer", description = "Include Mortimer in the comparison", section = SlayerOddsConfig.enabledMasters, position = 9)

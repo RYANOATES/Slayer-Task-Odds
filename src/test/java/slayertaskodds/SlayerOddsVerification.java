@@ -95,9 +95,9 @@ public final class SlayerOddsVerification
             require(bundled != null && sourceNotes.equals(new String(bundled.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).replace("\r\n", "\n")),
                 "Packaged changelog must match the published changelog");
         }
-        require(latestNotes.startsWith("## 2.0.1") && latestNotes.contains("### Bug Fixes")
-            && latestNotes.contains("### Minor Changes") && !latestNotes.contains("## 2.0.0"),
-            "Popup reads the complete current release from the bundled changelog");
+        require(latestNotes.startsWith("## 2.5") && latestNotes.contains("## 2.0.1")
+            && latestNotes.contains("## 2.0.0") && !latestNotes.contains("## 1.7.5"),
+            "Popup reads the three latest releases from the bundled changelog");
         verifyPanels();
         verifyMasterEligibility(tables);
         verifySync();

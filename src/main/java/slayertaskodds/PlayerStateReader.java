@@ -2,6 +2,8 @@ package slayertaskodds;
 
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -38,6 +40,13 @@ final class PlayerStateReader
         UNLOCKS.put("Wings Spread", VarbitID.SLAYER_UNLOCK_GRYPHONS);
         UNLOCKS.put("Lured In", VarbitID.SLAYER_UNLOCK_AQUANITES);
         UNLOCKS.put("Chance of Heavy Frost", VarbitID.SLAYER_WEIGHTED_LONGER_FROST_DRAGONS);
+    }
+
+    static List<String> unlockNames()
+    {
+        List<String> names = new ArrayList<>(UNLOCKS.keySet());
+        Collections.sort(names, String.CASE_INSENSITIVE_ORDER);
+        return names;
     }
 
     static PlayerState read(Client client, ConfigManager configManager, Map<SlayerMaster, List<SlayerTask>> tables)
