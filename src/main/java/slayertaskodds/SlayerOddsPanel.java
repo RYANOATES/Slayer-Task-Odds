@@ -1172,6 +1172,10 @@ final class SlayerOddsPanel extends PluginPanel
         content.setBackground(BACKGROUND);
         content.setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
         JLabel highlights = new JLabel("<html><div style='width:440px'><b>Slayer Task Odds 2.5</b><br><br>"
+            + "• Added Search &amp; favourites across the full task list; starred tasks stay in the A–Z list too<br>"
+            + "• Added Task Odds Tools: Compare masters and What-if preview<br>"
+            + "• Added per-master Block list status and the Quick guide popup<br>"
+            + "• Kept comparison and preview popups within the screen width<br>"
             + "• Failed syncs stay visible for lists mixing imported and manual blocks<br>"
             + "• Account requirement text wraps more cleanly in narrow panels<br><br>"
             + "<b>Slayer Task Odds 2.0.0</b><br><br>"

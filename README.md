@@ -4,6 +4,9 @@ Compare the chance of getting a Slayer task from each master. Odds use your acco
 
 ## What's new in 2.5
 
+- **Search & favourites:** search all tasks, star the selected task, and find favourites at the top of the list and again in A–Z.
+- **Task Odds Tools:** compare enabled masters or use What-if preview to explore levels, unlocks and hypothetical blocks without saving them.
+- **Block list status and Quick guide:** check each enabled master's saved-list state and open a compact guide to the panel.
 - Failed syncs now remain visible when a block list contains both imported and manually entered tasks.
 - Account requirement text has more room in the side panel, reducing cramped wrapping.
 

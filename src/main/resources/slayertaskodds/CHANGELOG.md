@@ -2,9 +2,22 @@
 
 ## 2.5 - Unreleased
 
+### Main Updates
+
+- Added **Search & favourites**. Search the complete task list, star a selected task, and see favourites both in their own group and in the A–Z list.
+- Added expandable **Task Odds Tools** with **Compare masters** and **What-if preview**. Compare current odds or preview hypothetical levels, unlocks and blocks without saving changes.
+- Added an expandable **Block list status** section showing the saved-list source and sync state for each enabled master.
+- Added a **Quick guide** popup for task search, odds, block lists, Mortimer, odds tools and routing.
+
+### Settings Changes
+
+- Added **Show Task Odds Tools** under Side panel settings.
+
 ### Bug Fixes
 
+- Fixed task search results so matching tasks aren't omitted; favourites remain in the A–Z list as well as their own group.
 - Kept sync failures visible for block lists that combine imported entries with manual changes.
+- Kept the Compare masters and What-if preview dialogs within the available screen width.
 
 ### Cosmetic Updates
 
